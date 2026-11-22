@@ -21,6 +21,13 @@ interface Metrics {
     sales_month: number;
     sales_year: number;
     products_sold: number;
+    services_sold: number;
+    services_amount_month: number;
+    packages_sold: number;
+    packages_amount_month: number;
+    sessions_today: number;
+    sessions_month: number;
+    sessions_month_package: number;
     out_of_stock: number;
     low_stock: number;
     new_customers: number;
@@ -29,7 +36,9 @@ interface Metrics {
     products_stock: ProductStock[];
     sales_by_day: { date: string; total: number }[];
     sales_by_category: { category: string; total: number }[];
+    sessions_by_day: { date: string; total: number }[];
     top_products: { name: string; qty: number; total: number }[];
+    top_services: { name: string; sessions: number; sessions_month: number }[];
     top_sellers: { name: string; total: number; count: number }[];
     recent_sales: { full_number: string; customer: string; total: number; sold_at: string | null }[];
 }
@@ -85,6 +94,25 @@ const salesChart = computed(() => {
     };
 });
 
+// Sesiones por día: barras aparte (otra escala que las ventas, nunca doble eje).
+const sessionsChart = computed(() => {
+    const rows = m.value?.sessions_by_day ?? [];
+    return {
+        series: [{ name: 'Sesiones', data: rows.map((r) => r.total) }],
+        options: <ApexOptions>{
+            chart: { type: 'bar', toolbar: { show: false }, fontFamily: 'inherit' },
+            colors: ['#8b5cf6'],
+            plotOptions: { bar: { columnWidth: '55%', borderRadius: 4, borderRadiusApplication: 'end' } },
+            dataLabels: { enabled: false },
+            xaxis: { categories: rows.map((r) => r.date), labels: { style: { colors: '#94a3b8' } } },
+            yaxis: { min: 0, forceNiceScale: true, labels: { style: { colors: '#94a3b8' }, formatter: (v: number) => `${Math.round(v)}` } },
+            grid: { borderColor: ui.dark ? '#262a36' : '#e6e8f0', strokeDashArray: 4 },
+            theme: { mode: ui.dark ? 'dark' : 'light' },
+            tooltip: { theme: ui.dark ? 'dark' : 'light', y: { formatter: (v: number) => `${v} ${v === 1 ? 'sesión' : 'sesiones'}` } },
+        },
+    };
+});
+
 const categoryChart = computed(() => {
     const rows = m.value?.sales_by_category ?? [];
     return {
@@ -122,6 +150,17 @@ const categoryChart = computed(() => {
             <StatCard label="Productos vendidos (mes)" :value="m?.products_sold ?? 0" icon="pi pi-box" tone="violet" :loading="loading" />
             <StatCard label="Clientes nuevos" :value="m?.new_customers ?? 0" icon="pi pi-user-plus" tone="amber" :loading="loading" />
             <StatCard label="Stock bajo" :value="m?.low_stock ?? 0" icon="pi pi-arrow-down" tone="amber" :loading="loading" hint="Requieren reposición" />
+        </div>
+
+        <!-- Centro: sesiones realizadas y servicios/paquetes vendidos -->
+        <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <StatCard label="Sesiones de hoy" :value="m?.sessions_today ?? 0" icon="pi pi-heart" tone="rose" :loading="loading" hint="Atenciones registradas hoy" />
+            <StatCard
+                label="Sesiones del mes" :value="m?.sessions_month ?? 0" icon="pi pi-check-square" tone="rose" :loading="loading"
+                :hint="`${m?.sessions_month_package ?? 0} de paquete · ${(m?.sessions_month ?? 0) - (m?.sessions_month_package ?? 0)} sueltas`"
+            />
+            <StatCard label="Servicios vendidos (mes)" :value="m?.services_sold ?? 0" icon="pi pi-sparkles" tone="violet" :loading="loading" :hint="`${currency(m?.services_amount_month ?? 0)} cobrados`" />
+            <StatCard label="Paquetes vendidos (mes)" :value="m?.packages_sold ?? 0" icon="pi pi-gift" tone="amber" :loading="loading" :hint="`${currency(m?.packages_amount_month ?? 0)} cobrados`" />
         </div>
 
         <!-- Stock de productos (carrusel) -->
@@ -171,6 +210,28 @@ const categoryChart = computed(() => {
                 <h3 class="mb-4 font-semibold">Ventas por categoría</h3>
                 <apexchart v-if="categoryChart.series.length" type="donut" height="300" :options="categoryChart.options" :series="categoryChart.series" />
                 <div v-else class="grid h-[300px] place-items-center text-sm text-slate-400">Sin datos aún</div>
+            </div>
+        </div>
+
+        <!-- Sesiones por día + Servicios más realizados -->
+        <div class="grid grid-cols-1 gap-4 lg:grid-cols-3">
+            <div class="rounded-2xl border border-[var(--surface-border)] bg-[var(--surface-card)] p-5 shadow-sm lg:col-span-2">
+                <h3 class="mb-4 font-semibold">Sesiones de los últimos 14 días</h3>
+                <apexchart type="bar" height="300" :options="sessionsChart.options" :series="sessionsChart.series" />
+            </div>
+            <div class="rounded-2xl border border-[var(--surface-border)] bg-[var(--surface-card)] p-5 shadow-sm">
+                <h3 class="mb-4 font-semibold">Servicios más realizados</h3>
+                <ul class="space-y-3">
+                    <li v-for="(s, i) in m?.top_services ?? []" :key="i" class="flex items-center gap-3">
+                        <span class="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-violet-50 text-xs font-bold text-violet-600 dark:bg-violet-500/10 dark:text-violet-300">{{ i + 1 }}</span>
+                        <div class="min-w-0 flex-1">
+                            <p class="truncate text-sm" :title="s.name">{{ s.name }}</p>
+                            <p class="text-xs text-slate-400">{{ s.sessions_month }} este mes</p>
+                        </div>
+                        <span class="shrink-0 text-right text-sm font-semibold">{{ s.sessions }} {{ s.sessions === 1 ? 'sesión' : 'sesiones' }}</span>
+                    </li>
+                    <li v-if="!loading && !(m?.top_services?.length)" class="py-6 text-center text-sm text-slate-400">Sin sesiones aún</li>
+                </ul>
             </div>
         </div>
 

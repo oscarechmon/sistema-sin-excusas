@@ -9,6 +9,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Modules\Attendances\Models\Attendance;
 use Modules\Catalog\Models\Product;
 use Modules\Contacts\Models\Customer;
 use Modules\Inventory\Models\Stock;
@@ -16,7 +17,9 @@ use Modules\Sales\Models\Sale;
 use Modules\Sales\Models\SaleItem;
 
 /**
- * Agrega las métricas del dashboard a partir de las ventas e inventario reales.
+ * Agrega las métricas del dashboard a partir de las ventas, el inventario y
+ * las sesiones (atenciones) reales. Productos, servicios y paquetes se cuentan
+ * por separado: «productos vendidos» son solo bienes físicos.
  * Cada consulta está acotada y agrupada en la base de datos (no en PHP) para
  * mantener el rendimiento con grandes volúmenes.
  *
@@ -25,8 +28,8 @@ use Modules\Sales\Models\SaleItem;
  * (status, sold_at) en vez de recorrer todas las ventas.
  *
  * El resultado se reutiliza un minuto (lo comparten todos los usuarios) y
- * cada venta nueva, anulada o eliminada lo descarta: así lo vendido se ve al
- * instante y las demás visitas no recalculan nada.
+ * cada venta o atención nueva, anulada o eliminada lo descarta: así lo vendido
+ * y lo atendido se ve al instante y las demás visitas no recalculan nada.
  */
 class DashboardService
 {
@@ -56,7 +59,14 @@ class DashboardService
             'sales_month' => $this->salesTotal($month),
             'sales_year' => $this->salesTotal($year),
             'sales_count_today' => $this->completedBetween(Sale::query(), $today)->count(),
-            'products_sold' => (float) $this->completedItemsBetween($month)->sum('sale_items.quantity'),
+            'products_sold' => (float) $this->itemsOfType($month, Product::TYPE_PRODUCT)->sum('sale_items.quantity'),
+            'services_sold' => (float) $this->itemsOfType($month, Product::TYPE_SERVICE)->sum('sale_items.quantity'),
+            'services_amount_month' => round((float) $this->itemsOfType($month, Product::TYPE_SERVICE)->sum('sale_items.subtotal'), 2),
+            'packages_sold' => (float) $this->itemsOfType($month, Product::TYPE_PACKAGE)->sum('sale_items.quantity'),
+            'packages_amount_month' => round((float) $this->itemsOfType($month, Product::TYPE_PACKAGE)->sum('sale_items.subtotal'), 2),
+            'sessions_today' => $this->sessionsBetween($today)->count(),
+            'sessions_month' => $this->sessionsBetween($month)->count(),
+            'sessions_month_package' => $this->sessionsBetween($month)->whereNotNull('customer_package_id')->count(),
             'new_customers' => Customer::where('created_at', '>=', $month[0])->where('created_at', '<', $month[1])->count(),
             'out_of_stock' => Stock::where('quantity', '<=', 0)->count(),
             'low_stock' => Stock::whereRaw('stocks.quantity <= (select stock_min from products where products.id = stocks.product_id)')
@@ -66,7 +76,9 @@ class DashboardService
             'products_stock' => $this->productsStock(),
             'sales_by_day' => $this->salesByDay(),
             'sales_by_category' => $this->salesByCategory(),
+            'sessions_by_day' => $this->sessionsByDay(),
             'top_products' => $this->topProducts(),
+            'top_services' => $this->topServices(),
             'top_sellers' => $this->topSellers(),
             'recent_sales' => $this->recentSales(),
         ];
@@ -101,6 +113,32 @@ class DashboardService
         return SaleItem::query()
             ->join('sales', 'sales.id', '=', 'sale_items.sale_id')
             ->whereNull('sales.deleted_at');
+    }
+
+    /**
+     * Ítems vendidos en el periodo de un solo tipo: producto (bien físico),
+     * servicio o paquete de sesiones.
+     *
+     * @param  array{0: Carbon, 1: Carbon}  $range
+     */
+    private function itemsOfType(array $range, string $type): Builder
+    {
+        return $this->completedItemsBetween($range)
+            ->join('products', 'products.id', '=', 'sale_items.product_id')
+            ->where('products.type', $type);
+    }
+
+    /**
+     * Sesiones realizadas (atenciones) del periodo [desde, hasta). La columna
+     * es una fecha: se compara contra fechas, no contra fecha y hora.
+     *
+     * @param  array{0: Carbon, 1: Carbon}  $range
+     */
+    private function sessionsBetween(array $range): Builder
+    {
+        return Attendance::query()
+            ->where('attendances.attended_at', '>=', $range[0]->toDateString())
+            ->where('attendances.attended_at', '<', $range[1]->toDateString());
     }
 
     /** @param  array{0: Carbon, 1: Carbon}  $range */
@@ -190,9 +228,34 @@ class DashboardService
             ->all();
     }
 
+    /** Sesiones realizadas en los últimos 14 días, día por día. */
+    private function sessionsByDay(): array
+    {
+        $from = Carbon::today()->subDays(13);
+
+        $rows = $this->sessionsBetween([$from, Carbon::tomorrow()])
+            ->groupBy('d')
+            ->get([DB::raw('DATE(attended_at) as d'), DB::raw('COUNT(*) as total')])
+            ->keyBy('d');
+
+        $series = [];
+        for ($i = 0; $i < 14; $i++) {
+            $date = $from->copy()->addDays($i)->toDateString();
+            $series[] = [
+                'date' => Carbon::parse($date)->format('d/m'),
+                'total' => (int) ($rows[$date]->total ?? 0),
+            ];
+        }
+
+        return $series;
+    }
+
+    /** Solo bienes físicos: los servicios y paquetes tienen su propia lista. */
     private function topProducts(): array
     {
         return $this->itemsOfLiveSales()
+            ->join('products', 'products.id', '=', 'sale_items.product_id')
+            ->where('products.type', Product::TYPE_PRODUCT)
             ->where('sales.status', 'completed')
             ->groupBy('sale_items.product_id', 'sale_items.description')
             ->orderByDesc('qty')
@@ -203,6 +266,27 @@ class DashboardService
                 DB::raw('SUM(sale_items.subtotal) as total'),
             ])
             ->map(fn ($r) => ['name' => $r->name, 'qty' => (float) $r->qty, 'total' => round((float) $r->total, 2)])
+            ->all();
+    }
+
+    /**
+     * Servicios con más sesiones realizadas (historial completo), con las del
+     * mes aparte para ver el ritmo actual.
+     */
+    private function topServices(): array
+    {
+        $monthStart = Carbon::today()->startOfMonth()->toDateString();
+
+        return Attendance::query()
+            ->join('products', 'products.id', '=', 'attendances.service_id')
+            ->groupBy('attendances.service_id', 'products.name')
+            ->orderByDesc('sessions')
+            ->limit(5)
+            ->select('products.name')
+            ->selectRaw('COUNT(*) as sessions')
+            ->selectRaw('SUM(CASE WHEN attendances.attended_at >= ? THEN 1 ELSE 0 END) as sessions_month', [$monthStart])
+            ->get()
+            ->map(fn ($r) => ['name' => $r->name, 'sessions' => (int) $r->sessions, 'sessions_month' => (int) $r->sessions_month])
             ->all();
     }
 
