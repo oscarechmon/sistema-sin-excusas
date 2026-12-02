@@ -7,6 +7,7 @@ namespace Modules\Inventory\Services;
 use App\Core\Exceptions\BusinessException;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
+use Modules\Catalog\Models\Product;
 use Modules\Inventory\Models\InventoryMovement;
 use Modules\Inventory\Models\Stock;
 
@@ -85,7 +86,12 @@ class StockService
         return DB::transaction(function () use ($productId, $warehouseId, $newQuantity, $notes): InventoryMovement {
             $stock = $this->lockStock($productId, $warehouseId);
             $diff = $newQuantity - (float) $stock->quantity;
-            $stock->update(['quantity' => $newQuantity]);
+            // Un producto que nunca se compró no tiene costo promedio: se toma el
+            // del producto, para que el stock contado no quede valorizado en cero.
+            $avgCost = (float) $stock->avg_cost > 0
+                ? (float) $stock->avg_cost
+                : (float) Product::whereKey($productId)->value('cost');
+            $stock->update(['quantity' => $newQuantity, 'avg_cost' => $avgCost]);
 
             return $this->record(
                 $productId,

@@ -45,7 +45,8 @@ export const inventoryApi = {
     async kardex(params: TableQuery): Promise<Paginated<Movement>> {
         return unwrap<Paginated<Movement>>(await http.get('/kardex', { params }));
     },
-    async adjust(payload: { product_id: number; warehouse_id: number; quantity: number; notes?: string }): Promise<Movement> {
+    /** «add» suma lo que llegó; «set» (por defecto) deja la cantidad contada. Sin almacén: el por defecto. */
+    async adjust(payload: { product_id: number; warehouse_id?: number | null; mode?: 'set' | 'add'; quantity: number; notes?: string }): Promise<Movement> {
         return unwrap<Movement>(await http.post('/inventory/adjustments', payload));
     },
     async warehouses(): Promise<Warehouse[]> {

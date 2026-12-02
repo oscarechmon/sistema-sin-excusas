@@ -17,6 +17,7 @@ import ProductFormDialog from '@/components/catalog/ProductFormDialog.vue';
 import LabelPrintDialog from '@/components/catalog/LabelPrintDialog.vue';
 import ServiceSuppliesDialog from '@/components/catalog/ServiceSuppliesDialog.vue';
 import WebOrderDialog from '@/components/catalog/WebOrderDialog.vue';
+import StockQuickDialog from '@/components/inventory/StockQuickDialog.vue';
 import { categoriesApi, productsApi, type Option, type Product } from '@/services/catalog';
 import { useAuthStore } from '@/stores/auth';
 
@@ -218,6 +219,21 @@ async function togglePromotion(product: Product, value: boolean): Promise<void> 
     }
 }
 
+// --- Stock con un clic ----------------------------------------------------
+const stockVisible = ref(false);
+const stockProduct = ref<Product | null>(null);
+
+function openStock(product: Product): void {
+    stockProduct.value = product;
+    stockVisible.value = true;
+}
+
+function onStockSaved(detail: string): void {
+    stockVisible.value = false;
+    toast.add({ severity: 'success', summary: 'Stock actualizado', detail, life: 3000 });
+    load();
+}
+
 // --- Otras acciones -------------------------------------------------------
 function openLabels(ids: number[]): void {
     if (!ids.length) return;
@@ -338,6 +354,7 @@ onMounted(() => {
                 <strong>«En la web»</strong> en la lista. Se ve al instante en sinexcusas.org.pe{{ isService ? ', agrupado por su categoría (Faciales, Corporales…)' : '' }}.
                 Activa <strong>«Promoción»</strong> para que además salga en <strong>Promociones</strong>; si al editarlo le pones precio de promoción, la web y el POS cobran ese precio.
                 Con <strong>«Orden en la web»</strong> decides qué va primero.
+                <template v-if="!isService && auth.can('inventory.create')">Para cambiar el <strong>stock</strong>, haz clic en su número.</template>
             </p>
         </div>
 
@@ -430,7 +447,22 @@ onMounted(() => {
                 </Column>
                 <Column v-if="!isService" header="Stock">
                     <template #body="{ data }">
+                        <button
+                            v-if="auth.can('inventory.create')"
+                            type="button"
+                            class="group flex items-center gap-1.5 rounded-lg p-1 transition hover:bg-slate-100 dark:hover:bg-white/5"
+                            :aria-label="`Cambiar el stock de ${data.name}`"
+                            v-tooltip.top="data.current_stock <= 0 ? 'Agotado: en la web se ve «Agotado». Clic para ingresar stock' : 'Clic para cambiar el stock'"
+                            @click="openStock(data)"
+                        >
+                            <Tag
+                                :value="String(data.current_stock)"
+                                :severity="data.current_stock <= 0 ? 'danger' : data.current_stock <= data.stock_min ? 'warn' : 'secondary'"
+                            />
+                            <i class="pi pi-pencil text-[11px] text-slate-400 group-hover:text-emerald-500"></i>
+                        </button>
                         <Tag
+                            v-else
                             :value="String(data.current_stock)"
                             :severity="data.current_stock <= 0 ? 'danger' : data.current_stock <= data.stock_min ? 'warn' : 'secondary'"
                             v-tooltip.top="data.current_stock <= 0 ? 'Agotado: en la web se ve «Agotado»' : undefined"
@@ -527,5 +559,6 @@ onMounted(() => {
         <LabelPrintDialog v-model:visible="labelDialogVisible" :ids="labelIds" />
         <ServiceSuppliesDialog v-model:visible="suppliesVisible" :service="suppliesService" />
         <WebOrderDialog v-model:visible="orderVisible" :kind="kind" />
+        <StockQuickDialog v-model:visible="stockVisible" :product="stockProduct" @saved="onStockSaved" />
     </div>
 </template>

@@ -5,12 +5,10 @@ import DataTable, { type DataTablePageEvent } from 'primevue/datatable';
 import Column from 'primevue/column';
 import Button from 'primevue/button';
 import InputText from 'primevue/inputtext';
-import InputNumber from 'primevue/inputnumber';
-import Textarea from 'primevue/textarea';
 import Select from 'primevue/select';
 import ToggleButton from 'primevue/togglebutton';
-import Dialog from 'primevue/dialog';
 import Tag from 'primevue/tag';
+import StockQuickDialog from '@/components/inventory/StockQuickDialog.vue';
 import IconField from 'primevue/iconfield';
 import InputIcon from 'primevue/inputicon';
 import { inventoryApi, type StockRow, type Warehouse } from '@/services/inventory';
@@ -26,8 +24,7 @@ const warehouses = ref<Warehouse[]>([]);
 const params = reactive({ page: 1, per_page: 15, search: '', warehouse_id: null as number | null, low: false });
 
 const dialog = ref(false);
-const saving = ref(false);
-const adjustForm = ref({ product_id: 0, warehouse_id: 0, quantity: 0, notes: '', productName: '' });
+const adjusting = ref<{ product: { id: number; name: string; current_stock: number }; warehouse: { id: number; name: string } } | null>(null);
 
 const money = (n: number): string => new Intl.NumberFormat('es-PE', { style: 'currency', currency: 'PEN' }).format(n);
 
@@ -47,32 +44,19 @@ const onSearch = (): void => { window.clearTimeout(t); t = window.setTimeout(() 
 const onPage = (e: DataTablePageEvent): void => { params.page = e.page + 1; params.per_page = e.rows; load(); };
 const reload = (): void => { params.page = 1; load(); };
 
+/** La misma ventana que en Productos (sumar o corregir), sobre el almacén de la fila. */
 function openAdjust(row: StockRow): void {
-    adjustForm.value = {
-        product_id: row.product_id,
-        warehouse_id: row.warehouse_id,
-        quantity: row.quantity,
-        notes: '',
-        productName: row.product?.name ?? '',
+    adjusting.value = {
+        product: { id: row.product_id, name: row.product?.name ?? '', current_stock: row.quantity },
+        warehouse: { id: row.warehouse_id, name: row.warehouse?.name ?? '' },
     };
     dialog.value = true;
 }
 
-async function submitAdjust(): Promise<void> {
-    saving.value = true;
-    try {
-        await inventoryApi.adjust({
-            product_id: adjustForm.value.product_id,
-            warehouse_id: adjustForm.value.warehouse_id,
-            quantity: adjustForm.value.quantity,
-            notes: adjustForm.value.notes || undefined,
-        });
-        dialog.value = false;
-        toast.add({ severity: 'success', summary: 'Ajustado', detail: 'Inventario actualizado', life: 2500 });
-        load();
-    } finally {
-        saving.value = false;
-    }
+function onSaved(detail: string): void {
+    dialog.value = false;
+    toast.add({ severity: 'success', summary: 'Stock actualizado', detail, life: 3000 });
+    load();
 }
 
 onMounted(async () => {
@@ -139,28 +123,12 @@ onMounted(async () => {
                 </Column>
                 <Column header="" header-style="width:5rem">
                     <template #body="{ data }">
-                        <Button v-if="auth.can('inventory.create')" icon="pi pi-sliders-h" text rounded size="small" @click="openAdjust(data)" v-tooltip.top="'Ajustar'" />
+                        <Button v-if="auth.can('inventory.create')" icon="pi pi-sliders-h" text rounded size="small" @click="openAdjust(data)" v-tooltip.top="'Cambiar stock'" />
                     </template>
                 </Column>
             </DataTable>
         </div>
 
-        <Dialog v-model:visible="dialog" modal header="Ajustar inventario" :style="{ width: '440px' }">
-            <div class="space-y-4">
-                <p class="text-sm text-slate-500">Producto: <span class="font-medium text-slate-700 dark:text-slate-200">{{ adjustForm.productName }}</span></p>
-                <div>
-                    <label class="mb-1 block text-sm font-medium">Nueva cantidad</label>
-                    <InputNumber v-model="adjustForm.quantity" class="w-full" :min="0" show-buttons />
-                </div>
-                <div>
-                    <label class="mb-1 block text-sm font-medium">Motivo</label>
-                    <Textarea v-model="adjustForm.notes" class="w-full" rows="2" placeholder="Conteo físico, merma, corrección…" />
-                </div>
-            </div>
-            <template #footer>
-                <Button label="Cancelar" text @click="dialog = false" />
-                <Button label="Aplicar ajuste" icon="pi pi-check" :loading="saving" @click="submitAdjust" />
-            </template>
-        </Dialog>
+        <StockQuickDialog v-model:visible="dialog" :product="adjusting?.product ?? null" :warehouse="adjusting?.warehouse" @saved="onSaved" />
     </div>
 </template>

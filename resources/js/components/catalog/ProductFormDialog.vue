@@ -359,7 +359,7 @@ const close = () => emit('update:visible', false);
                         <div>
                             <label class="mb-1 block text-sm font-medium" for="pf-stock-min">Avisar cuando queden</label>
                             <InputNumber input-id="pf-stock-min" v-model="form.stock_min" class="w-full" :min="0" suffix=" u." />
-                            <p class="mt-1 text-xs text-slate-400">El stock se ingresa con Compras.</p>
+                            <p class="mt-1 text-xs text-slate-400">El stock se cambia en la lista, con un clic en su número.</p>
                         </div>
                     </template>
                 </section>
